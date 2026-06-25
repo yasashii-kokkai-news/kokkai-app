@@ -2,6 +2,7 @@ const express = require("express");
 const { OpenAI } = require("openai");
 const dotenv = require("dotenv");
 const path = require("path");
+const fs = require("fs"); // ✨ ファイルを保存・読み込みするために追加
 
 dotenv.config();
 
@@ -12,6 +13,9 @@ const PORT = process.env.PORT || 5000;
 app.use(express.static(__dirname));
 
 const ai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+
+// ニュースを一時保存するファイルのパス
+const CACHE_FILE = path.join(__dirname, "news_cache.json");
 
 // ダミーデータベース（ルビタグ対応・今月のスケジュール入り版）
 const fallbackData = {
@@ -51,15 +55,9 @@ const fallbackData = {
   ]
 };
 
-app.get("/kokkai", async (req, res) => {
-  try {
-    const today = new Date();
-    const currentYear = today.getFullYear();
-    const currentMonth = today.getMonth() + 1; // 1〜12
-    const dateLabel = `${currentYear}年${currentMonth}月${today.getDate()}日版`;
-
-    // 💡 プロンプトに「今月の国会スケジュール（currentMonthSchedule）」の生成指示を追加！
-    const prompt = `
+// 🌟 【本日のニュースを取得・保存する関数】
+async function getAndSaveFetchNews(dateLabel, currentYear, currentMonth) {
+  const prompt = `
       あなたは日本の国会で話し合われている難しいニュースを、小学生（高学年向け）に世界一わかりやすく解説する優しい先生です。
       本日（または直近）の国会審議（衆議院・参議院の予算委員会や本会議など）から、子どもたちの暮らしや社会に関わる重要なテーマを【3つ】選び、以下のJSON形式で出力してください。
 
@@ -112,20 +110,45 @@ app.get("/kokkai", async (req, res) => {
       }
     `;
 
-    const response = await ai.chat.completions.create({
-      model: "gpt-4o-mini",
-      messages: [{ role: "user", content: prompt }],
-      response_format: { type: "json_object" }
-    });
+  const response = await ai.chat.completions.create({
+    model: "gpt-4o-mini",
+    messages: [{ role: "user", content: prompt }],
+    response_format: { type: "json_object" }
+  });
 
-    const jsonText = response.choices[0].message.content;
-    const cleanJson = jsonText.replace(/```json/g, "").replace(/```/g, "").trim();
-    const data = JSON.parse(cleanJson);
+  const jsonText = response.choices[0].message.content;
+  const cleanJson = jsonText.replace(/```json/g, "").replace(/```/g, "").trim();
+  const data = JSON.parse(cleanJson);
 
-    res.json(data);
+  // ファイルにしっかり保存する
+  fs.writeFileSync(CACHE_FILE, JSON.stringify(data, null, 2), "utf8");
+  return data;
+}
+
+// 🌟 【メインの部屋：人間がアクセスしたとき】
+app.get("/kokkai", async (req, res) => {
+  try {
+    const today = new Date();
+    const currentYear = today.getFullYear();
+    const currentMonth = today.getMonth() + 1;
+    const dateLabel = `${currentYear}年${currentMonth}月${today.getDate()}日版`;
+
+    // すでに今日の日付で保存されたファイルがあるか確認
+    if (fs.existsSync(CACHE_FILE)) {
+      const cachedData = JSON.parse(fs.readFileSync(CACHE_FILE, "utf8"));
+      
+      // 保存されているデータが「今日の日付」のものなら、それを一瞬で返す！
+      if (cachedData.dateLabel === dateLabel) {
+        return res.json(cachedData);
+      }
+    }
+
+    // 朝一などで「今日のデータ」がまだ無ければ、その場でChatGPTを呼んで保存する
+    const newData = await getAndSaveFetchNews(dateLabel, currentYear, currentMonth);
+    res.json(newData);
 
   } catch (error) {
-    console.error("OpenAI API エラー:", error);
+    console.error("エラーが発生したため、ダミーデータを表示します:", error);
     res.json(fallbackData);
   }
 });
