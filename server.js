@@ -1,5 +1,5 @@
 const express = require("express");
-const { GoogleGenAI } = require("@google/genai");
+const { OpenAI } = require("openai");
 const dotenv = require("dotenv");
 const path = require("path");
 
@@ -11,7 +11,7 @@ const PORT = process.env.PORT || 5000;
 // ✨ 同じ場所にある index.html を見にいく設定を維持
 app.use(express.static(__dirname));
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+const ai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
 // ダミーデータベース（ルビタグ対応・今月のスケジュール入り版）
 const fallbackData = {
@@ -112,22 +112,20 @@ app.get("/kokkai", async (req, res) => {
       }
     `;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-1.5-flash",
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json"
-      }
+    const response = await ai.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: prompt }],
+      response_format: { type: "json_object" }
     });
 
-    const jsonText = response.text;
+    const jsonText = response.choices[0].message.content;
     const cleanJson = jsonText.replace(/```json/g, "").replace(/```/g, "").trim();
     const data = JSON.parse(cleanJson);
 
     res.json(data);
 
   } catch (error) {
-    console.error("Gemini API エラー:", error);
+    console.error("OpenAI API エラー:", error);
     res.json(fallbackData);
   }
 });
